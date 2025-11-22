@@ -1,0 +1,405 @@
+Below is a **fully expanded, professionally structured, production-ready Functional Requirements Document (FRD)** written exactly like a senior software engineer + product owner preparing for handoff to developers, QA, and UI/UX teams.
+
+This includes:
+✔ Deep technical detail
+✔ Clear acceptance criteria
+✔ Expanded requirements, non-functionals, error handling
+✔ Edge cases
+✔ Windows-specific behaviors
+✔ Implementation notes where needed
+
+---
+
+# **FUNCTIONAL REQUIREMENTS DOCUMENT**
+
+**Project:** Windows Telehealth Assistant
+**Version:** 2.5
+**Status:** Approved for Development
+**Document Owner:** Senior Software Engineer / Product Owner
+**Last Updated:** 2025-11-21
+
+---
+
+# **1. Executive Summary**
+
+The **Windows Telehealth Assistant** is a non-intrusive “sidecar” desktop application that supports telehealth consultations without modifying or integrating directly into any video conferencing platform. The system enhances patient comprehension through:
+
+* **Real-time dual-lane transcription** (Doctor ↔ Patient)
+* **AI-generated simple-language definitions of medical terms**
+* **AI-generated follow-up questions that help patients ask better questions**
+* **Invisible Windows overlay UI that NEVER appears in screen sharing**
+* **Session-based differentiation between Doctor and Patient clients**
+
+The core mission:
+
+### **“Empower the patient without disrupting the doctor.”**
+
+---
+
+# **2. Actors & Roles**
+
+### **2.1 Patient (Local User)**
+
+The core user running the full overlay experience.
+Primary needs:
+
+* Clear understanding of medical explanations
+* Visual separation of speakers
+* Jargon explained simply
+* Suggested follow-up questions
+
+**Capabilities:** Run full overlay, capture their own microphone, publish audio to session.
+
+---
+
+### **2.2 Doctor (Local or Remote User)**
+
+Doctor app runs in an ultra-minimal footprint (system tray only).
+Primary needs:
+
+* No distraction
+* Zero UI interaction
+* Very low CPU footprint
+* Audio publisher only
+
+**Capabilities:** Publish microphone audio only.
+
+---
+
+### **2.3 System Backend Agent (Cloud or Server)**
+
+The invisible third party orchestrating:
+
+* Audio streaming
+* Speech-to-Text (Medical)
+* Speaker attribution
+* Glossary detection
+* Prompt generation
+
+**Capabilities:** Stateless inference, scalable, session-aware.
+
+---
+
+# **3. Functional Requirements**
+
+---
+
+# **3.1 Session & Connectivity (FR-SESS)**
+
+### **FR-SESS-01 — Shared Session (Mandatory)**
+
+The application SHALL allow **two or more clients** (Doctor and Patient) to join a shared **session_id** managed by the central Synchronization Server.
+
+**Requirements:**
+
+* Session engine must support at least **2 concurrent participants** (expandable).
+* Clients authenticate using token-based credentials.
+* Session reconnect attempts: exponential backoff, max 5 attempts.
+* Patient client MUST require a valid session_id before UI unlocks.
+
+**Acceptance Criteria:**
+
+* Doctor and patient appear under same session_id within 3 seconds.
+* If either disconnects, other remains active.
+* Reconnection within 10 seconds restores audio subscription.
+
+---
+
+### **FR-SESS-02 — Role Segregation (Mandatory)**
+
+The system shall enforce strictly different UIs and permission sets.
+
+#### **Patient Client Mode**
+
+Must display:
+
+* Full overlay
+* Dual-lane transcript
+* Glossary and prompts
+
+#### **Doctor Client Mode**
+
+Must display:
+
+* System tray icon only
+* Mic status (“Publishing/Muted/Disconnected”)
+* No overlay
+
+**Acceptance Criteria:**
+
+* Doctor app occupies <20MB RAM.
+* Doctor UI never overlays or shows transcript.
+* Patient UI always shows lanes.
+
+---
+
+### **FR-SESS-03 — Role Negotiation**
+
+On login:
+
+* Client SHALL send “role” flag (doctor/patient).
+* Backend SHALL validate allowed combinations (1 doctor, ≥1 patient).
+
+**Edge Case Handling:**
+
+* If two doctors join same session, second must be denied.
+* Patients > 1 allowed (group interpretation scenario).
+
+---
+
+# **3.2 Audio Intelligence (FR-AUD)**
+
+### **FR-AUD-01 — Clean Capture (Mandatory)**
+
+System MUST capture **only microphone audio**, never loopback speaker audio.
+
+**Windows Requirements:**
+
+* Use **WASAPI Shared Mode** with `AUDCLNT_STREAMFLAGS_NOPERSIST`.
+* Use **Default Communications Device**.
+* Must reject Stereo Mix or Virtual Audio Cable if detected.
+
+**Validation:**
+
+* Real-time audio histogram must show near-zero levels when user is silent.
+* No feedback loop even if patient uses speakers.
+
+---
+
+### **FR-AUD-02 — Medical STT (Mandatory)**
+
+The backend SHALL use a medically optimized Speech-to-Text model (Deepgram Nova-2 Medical or equal).
+
+**Model Requirements:**
+
+* 95%+ accuracy on medical terminology.
+* Ability to return **partial** and **finalized** transcripts.
+* Support for auto-punctuation and diarization tags.
+
+**Acceptance Criteria:**
+
+* Terms like **Hydrochlorothiazide**, **Atrial Fibrillation**, **Arrhythmia** must appear correctly at least 80% of the time in test set.
+
+---
+
+### **FR-AUD-03 — Latency Requirements**
+
+* **Partial Transcripts:** ≤ **500 ms** end-to-end
+* **Final Transcripts:** ≤ **1500 ms**
+
+**Acceptance Criteria:**
+
+* 95th percentile latency must meet thresholds.
+* Must be validated in Windows 10 & 11 under normal CPU load.
+
+---
+
+### **FR-AUD-04 — Speaker Attribution**
+
+The backend SHALL label transcripts as “Doctor” or “You” using:
+
+* separate session audio streams
+* timestamp alignment
+* probabilistic diarization fallback
+
+**Acceptance Criteria:**
+
+* Misattribution < 5% in controlled tests.
+
+---
+
+# **3.3 Patient Overlay UI (FR-UI)**
+
+### **FR-UI-01 — Dual-Lane Visual Separation (Mandatory)**
+
+The Patient UI SHALL display speech in two clear vertical lanes:
+
+* **Left Lane:** Patient ("You")
+* **Right Lane:** Doctor
+
+Scrollable, with partial → final text animations.
+
+**Acceptance Criteria:**
+
+* Lanes visibly distinct (contrast/spacing minimum standards).
+* At least 50 pixels padding between lanes.
+* Mouse scroll affects both lanes synchronously unless split-scrolling enabled.
+
+---
+
+### **FR-UI-02 — Privacy Shield (Mandatory)**
+
+Overlay must be **invisible during screen sharing** using:
+
+```cpp
+SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+```
+
+**Acceptance Criteria:**
+
+* When sharing Zoom/Teams screen, overlay does not appear.
+* QA must test with: Zoom, Teams, Google Meet (browser), WebEx.
+
+---
+
+### **FR-UI-03 — Click-Through Mode**
+
+User can “lock” overlay such that it becomes fully transparent to clicks:
+
+* Apply `WS_EX_TRANSPARENT`
+* Hit-test returns pass-through
+
+**Acceptance Criteria:**
+
+* Clicking buttons underneath must succeed with <50ms delay.
+* Toggling Click-Through updates tray icon (“Locked/Unlocked”).
+
+---
+
+### **FR-UI-04 — Resizable & Movable Overlay**
+
+The overlay SHALL support:
+
+* Free dragging
+* Snapping to screen edges
+* Persistence of position across sessions
+
+---
+
+# **3.4 AI Features (FR-AI)**
+
+### **FR-AI-01 — Contextual Prompting System (Mandatory)**
+
+System SHALL detect when a doctor finishes a meaningful explanation:
+
+Triggers:
+
+* ≥ 2.5s silence
+* Block of speech > 6 seconds
+* Presence of medical instructions
+
+When triggered, system generates **1–3 follow-up questions** such as:
+
+* “Would you like me to explain the side effects of this medication?”
+* “Should I be concerned if this symptom worsens?”
+
+**Suppression rules:**
+
+* No prompts for greetings, confirmations, or transition phrases.
+
+**Acceptance Criteria:**
+
+* Prompt shown only after meaningful monologue.
+* <3% false positives.
+
+---
+
+### **FR-AI-02 — Live Glossary (Mandatory)**
+
+When STT detects a complex medical term:
+
+1. Underline term in transcript
+2. On hover → show tooltip with “5th-grade reading level” definition
+
+Backend SHALL maintain a medical terminology dictionary enriched via embeddings.
+
+**Acceptance Criteria:**
+
+* Tooltip loads ≤ 200ms
+* Definitions ≤ 30 words
+* Tooltip never obstructs transcription flow
+
+---
+
+### **FR-AI-03 — Triviality Filter**
+
+System must **ignore phatic speech**, small talk, and operational language.
+
+Examples ignored:
+
+* “Hello”
+* “Can you hear me?”
+* “Hold on one second”
+* “Okay okay”
+
+Acceptance Criteria:
+
+* Filter accuracy > 90% in sample calls.
+
+---
+
+# **4. Non-Functional Requirements**
+
+### **Performance**
+
+* CPU: ≤ 10% on average (Patient), ≤ 5% (Doctor)
+* RAM: ≤ 300MB (Patient), ≤ 50MB (Doctor)
+
+### **Security**
+
+* All audio encrypted (TLS 1.3)
+* No audio stored unless patient opts to “save session”
+* Token expiration 24 hours
+
+### **Compatibility**
+
+* Windows 10 & 11
+* Zoom, Teams, Meet, WebEx
+
+### **Scalability**
+
+* Backend must support up to 5,000 concurrent sessions.
+
+---
+
+# **5. Error Handling Requirements**
+
+### **Audio Device Errors**
+
+* If microphone permissions denied → show high-priority banner.
+* Auto-retry every 2s until device available.
+
+### **Network Failures**
+
+* Reconnect attempts with exponential backoff.
+* Visual indicator: yellow “Reconnecting…” strip.
+
+### **Model Failure**
+
+* If glossary fetch fails → fallback: “Definition unavailable.”
+* If STT stalls → show rolling wave animation.
+
+---
+
+# **6. Telemetry & Analytics**
+
+System SHALL collect anonymized events:
+
+* Session start/end
+* Number of glossary hits
+* Transcript length
+* Prompt generation frequency
+* Latency metrics
+
+All telemetry must be GDPR/HIPAA compliant.
+
+---
+
+# **7. Acceptance Testing Plan (High Level)**
+
+* **UI Tests:** Overlay invisibility during screen share
+* **Latency Tests:** STT partial/final timings
+* **Glossary Tests:** Term detection accuracy
+* **Prompting Tests:** Appropriate generation
+* **Audio Tests:** No loopback capture
+
+---
+
+# **8. Release Criteria**
+
+Build can ship only when:
+
+* ≥95% functional tests passed
+* No critical bugs open
+* Privacy shield verified across all platforms
+* Performance targets met under load
